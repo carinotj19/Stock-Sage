@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 import json
-from pathlib import Path
 import pandas as pd
+import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -17,6 +17,7 @@ from app.db.models import (
     SkuForecast,
     Supplier,
 )
+from app.jobs import run_forecast_daily as forecast_job
 from app.jobs.run_forecast_daily import (
     _apply_champion_lock_guardrail,
     _baseline_forecast_frame,
@@ -34,6 +35,11 @@ from app.ml.predict import ForecastDataQuality
 
 
 TEST_DATABASE_URL = "sqlite:///./data/test_forecast_job.db"
+
+
+@pytest.fixture(autouse=True)
+def isolate_forecast_reports(tmp_path, monkeypatch):
+    monkeypatch.setattr(forecast_job, "__file__", str(tmp_path / "app" / "jobs" / "run_forecast_daily.py"))
 
 
 def _build_test_engine():
@@ -62,7 +68,7 @@ def _seed_sales_history(db: Session, product_id: int, *, days: int = 14) -> None
         )
 
 
-def test_forecast_job_persists_forecasts_and_reorders() -> None:
+def test_forecast_job_persists_forecasts_and_reorders(tmp_path) -> None:
     engine = _build_test_engine()
     TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
     Base.metadata.drop_all(bind=engine)
@@ -117,13 +123,12 @@ def test_forecast_job_persists_forecasts_and_reorders() -> None:
             for section in run.notes.split("|")
             if section.startswith("validation_report=")
         )
-        validation_path = Path(__file__).resolve().parents[1] / "data" / validation_report
+        validation_path = tmp_path / "data" / validation_report
         assert validation_path.exists()
         validation_payload = json.loads(validation_path.read_text(encoding="utf-8"))
         assert validation_payload["run_id"] == run_id
         assert validation_payload["summary"]["method"] == "lead_time_backtest"
         assert "model_wmape_pct" in validation_payload["summary"]
-        validation_path.unlink(missing_ok=True)
 
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
@@ -177,7 +182,7 @@ def test_forecast_job_gates_low_quality_recommendations() -> None:
     engine.dispose()
 
 
-def test_forecast_job_validation_snapshot_uses_selected_baseline_strategy(monkeypatch) -> None:
+def test_forecast_job_validation_snapshot_uses_selected_baseline_strategy(tmp_path, monkeypatch) -> None:
     engine = _build_test_engine()
     TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
     Base.metadata.drop_all(bind=engine)
@@ -219,7 +224,7 @@ def test_forecast_job_validation_snapshot_uses_selected_baseline_strategy(monkey
             for section in run.notes.split("|")
             if section.startswith("validation_report=")
         )
-        validation_path = Path(__file__).resolve().parents[1] / "data" / validation_report
+        validation_path = tmp_path / "data" / validation_report
         validation_payload = json.loads(validation_path.read_text(encoding="utf-8"))
 
         row = validation_payload["rows"][0]
@@ -234,7 +239,6 @@ def test_forecast_job_validation_snapshot_uses_selected_baseline_strategy(monkey
         assert summary["evaluated_skus"] == 1
         assert summary["model_wmape_pct"] == summary["baseline_wmape_pct"]
         assert summary["wmape_improvement_pct"] == 0.0
-        validation_path.unlink(missing_ok=True)
 
     Base.metadata.drop_all(bind=engine)
     engine.dispose()

@@ -97,7 +97,6 @@ const requestJson = async <T,>(path: string, init?: RequestInit): Promise<T> => 
   return (await response.json()) as T;
 };
 
-const toDateOnlyTimestamp = (dateString: string) => new Date(`${dateString}T00:00:00`).getTime();
 
 const App = () => {
   const formatPHP = (value: string) => {
@@ -248,8 +247,8 @@ const App = () => {
   );
   const hasTransactionSearch = transactionSearch.trim().length > 0;
   const upcomingStockoutsCount = stockoutRows.filter((row) => {
-    if (!row.predicted_stockout_date) return false;
-    const daysLeft = Math.ceil((toDateOnlyTimestamp(row.predicted_stockout_date) - toDateOnlyTimestamp(todayString)) / 86400000);
+    if (row.on_hand_qty <= 0 || !row.predicted_stockout_date) return false;
+    const daysLeft = (Date.parse(row.predicted_stockout_date) - Date.parse(todayString)) / 86400000;
     return daysLeft >= 0 && daysLeft <= 5;
   }).length;
   const lastUpdatedLabel = (() => {
@@ -997,11 +996,14 @@ const App = () => {
               </article>
             </section>
 
-            {upcomingStockoutsCount > 0 ? (
+            {outOfStockCount > 0 || upcomingStockoutsCount > 0 ? (
               <div className="action-banner action-banner--warn">
                 <div>
                   <p className="action-banner-title">
-                    <span className="action-banner-icon">⚠</span> {upcomingStockoutsCount} Products Will Stock Out Within 5 Days
+                    <span className="action-banner-icon" aria-hidden="true">⚠</span>{" "}
+                    {outOfStockCount > 0 && `${outOfStockCount} out of stock now`}
+                    {outOfStockCount > 0 && upcomingStockoutsCount > 0 && " · "}
+                    {upcomingStockoutsCount > 0 && `${upcomingStockoutsCount} expected to stock out within 5 days`}
                   </p>
                   <p className="action-banner-copy">Review forecast and generate purchase orders.</p>
                 </div>
@@ -1018,8 +1020,8 @@ const App = () => {
             ) : (
               <div className="action-banner action-banner--ok">
                 <div>
-                  <p className="action-banner-title">✅ No stockout risk in the next 5 days</p>
-                  <p className="action-banner-copy">Inventory health is stable for the current forecast horizon.</p>
+                  <p className="action-banner-title">✅ No stockouts reported in the next 5 days</p>
+                  <p className="action-banner-copy">Based on current stock and available forecasts.</p>
                 </div>
               </div>
             )}

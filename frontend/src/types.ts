@@ -10,6 +10,7 @@ export type StockoutRow = {
   product_id: number;
   sku: string;
   name: string;
+  on_hand_qty: number;
   predicted_stockout_date: string | null;
   suggested_qty: number;
 };

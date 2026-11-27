@@ -155,8 +155,8 @@ export const ForecastItemModal = ({ isOpen, item, isLoading, error, onClose }: P
   const marketAvg = toNumber(item.price_analysis.market_avg_price);
   const differencePct = toNumber(item.price_analysis.difference_pct);
   const stockoutLabel =
-    item.predicted_stockout_date === null
-      ? "No stockout in horizon"
+    item.in_stock <= 0 ? "Stockout now" : item.predicted_stockout_date === null
+      ? "No stockout date available"
       : `${item.predicted_stockout_date} (${item.days_until_stockout ?? 0} days)`;
 
   return (

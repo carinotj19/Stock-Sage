@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from math import comb
@@ -24,6 +25,7 @@ from app.db.models import (
     Supplier,
 )
 from app.jobs.run_forecast_daily import (
+    HARD_GATE_CONFIDENCE_CAP,
     _apply_champion_lock_guardrail,
     _baseline_forecast_frame,
     _calibrate_confidence,
@@ -65,6 +67,7 @@ from app.schemas.dashboard import (
     SalesTrendPoint,
     StockoutPredictionRow,
 )
+from app.services.reorder_service import ReorderService
 
 MATURE_MAX_HISTORY_LAG_DAYS = 14
 MATURE_MIN_TRAILING_30_NON_ZERO_DAYS = 2
@@ -309,33 +312,60 @@ class DashboardService:
         if latest_run_id is None:
             return []
 
-        statement = (
-            select(
-                ReorderRecommendation.product_id,
-                Product.sku,
-                Product.name,
-                ReorderRecommendation.predicted_stockout_date,
-                ReorderRecommendation.suggested_qty,
-            )
-            .join(Product, Product.id == ReorderRecommendation.product_id)
-            .where(ReorderRecommendation.run_id == latest_run_id)
-            .order_by(
-                ReorderRecommendation.predicted_stockout_date.is_(None).asc(),
-                ReorderRecommendation.predicted_stockout_date.asc(),
-                Product.sku.asc(),
-            )
+        today = datetime.now(timezone.utc).date()
+        run = self.db.get(ForecastRun, latest_run_id)
+        gated_skus = self._parse_run_note_map(run.notes if run else None, "gated")
+        daily_demand: dict[int, list[tuple[date, float]]] = {}
+        forecasts = self.db.execute(
+            select(SkuForecast.product_id, SkuForecast.forecast_date, SkuForecast.predicted_units)
+            .where(SkuForecast.run_id == latest_run_id, SkuForecast.forecast_date >= today)
+            .order_by(SkuForecast.forecast_date)
         )
-        rows = self.db.execute(statement).all()
-        return [
+        for product_id, forecast_date, predicted_units in forecasts:
+            daily_demand.setdefault(product_id, []).append((forecast_date, predicted_units))
+
+        statement = (
+            select(ReorderRecommendation, Product.sku, Product.name, func.coalesce(InventoryBalance.on_hand_qty, 0))
+            .join(Product, Product.id == ReorderRecommendation.product_id)
+            .outerjoin(InventoryBalance, InventoryBalance.product_id == Product.id)
+            .where(ReorderRecommendation.run_id == latest_run_id, Product.active.is_(True))
+        )
+        rows = [
             StockoutPredictionRow(
-                product_id=row.product_id,
-                sku=row.sku,
-                name=row.name,
-                predicted_stockout_date=row.predicted_stockout_date,
-                suggested_qty=row.suggested_qty,
+                product_id=recommendation.product_id,
+                sku=sku,
+                name=name,
+                on_hand_qty=on_hand,
+                predicted_stockout_date=self._current_stockout_date(
+                    today, on_hand, recommendation, daily_demand.get(recommendation.product_id, ()), gated=sku in gated_skus
+                ),
+                suggested_qty=recommendation.suggested_qty,
             )
-            for row in rows
+            for recommendation, sku, name, on_hand in self.db.execute(statement)
         ]
+        return sorted(rows, key=lambda row: (row.predicted_stockout_date or date.max, row.sku))
+
+    @staticmethod
+    def _current_stockout_date(
+        today: date,
+        on_hand: int,
+        recommendation: ReorderRecommendation,
+        daily_demand: Iterable[tuple[date, float]],
+        *,
+        gated: bool,
+    ) -> date | None:
+        if on_hand <= 0:
+            return today
+        # ponytail: Run notes list at most 30 gated SKUs. Use the saved suppression values for the rest.
+        # A per-product gate field would distinguish low-confidence rows with the same values.
+        if gated or (
+            recommendation.predicted_stockout_date is None
+            and recommendation.suggested_qty == 0
+            and recommendation.confidence_score is not None
+            and recommendation.confidence_score <= HARD_GATE_CONFIDENCE_CAP
+        ):
+            return None
+        return ReorderService.estimate_stockout_date(on_hand, daily_demand)
 
     def _load_sales_history_dense(self, product_id: int) -> pd.DataFrame:
         statement = (
@@ -1896,30 +1926,34 @@ class DashboardService:
             float(recommendation.confidence_score) * 100 if recommendation.confidence_score is not None else None
         )
         gated_map = self._parse_run_note_map(run.notes, "gated")
-        fallback_map = self._parse_run_note_map(run.notes, "fallback")
         gate_reason = gated_map.get(product.sku)
-        fallback_reason = fallback_map.get(product.sku)
+        fallback_reason = self._parse_run_note_map(run.notes, "fallback").get(product.sku)
+        today = datetime.now(timezone.utc).date()
+        stockout_date = self._current_stockout_date(
+            today,
+            on_hand,
+            recommendation,
+            ((row.forecast_date, row.predicted_units) for row in forecast_rows if row.forecast_date >= today),
+            gated=product.sku in gated_map,
+        )
+        days_until_stockout = (stockout_date - today).days if stockout_date is not None else None
 
-        if gate_reason:
-            days_until_stockout = None
+        if on_hand <= 0:
+            when_to_buy_message = "Out of stock. Review inventory and replenishment."
+        elif gate_reason:
             when_to_buy_message = (
                 "Insufficient data quality for automatic reorder recommendations. "
                 f"Reason: {gate_reason}. Continue collecting sales history and rerun forecast."
             )
         elif fallback_reason:
-            days_until_stockout = None if recommendation.predicted_stockout_date is None else (
-                recommendation.predicted_stockout_date - date.today()
-            ).days
             when_to_buy_message = (
                 "Baseline fallback recommendation applied. "
                 f"Reason: {fallback_reason}. Use this quantity as a conservative temporary guide."
             )
-        elif recommendation.predicted_stockout_date is None:
-            days_until_stockout = None
-            when_to_buy_message = "Stock level is healthy in the current forecast horizon."
+        elif days_until_stockout is None:
+            when_to_buy_message = "No stockout date from the available forecast."
         else:
-            days_until_stockout = (recommendation.predicted_stockout_date - date.today()).days
-            if days_until_stockout <= 0:
+            if days_until_stockout == 0:
                 when_to_buy_message = (
                     f"Running low! Stockout risk is immediate. Order {recommendation.suggested_qty} units now."
                 )
@@ -1953,7 +1987,7 @@ class DashboardService:
             in_stock=on_hand,
             reorder_qty=recommendation.suggested_qty,
             confidence_pct=confidence_pct,
-            predicted_stockout_date=recommendation.predicted_stockout_date,
+            predicted_stockout_date=stockout_date,
             days_until_stockout=days_until_stockout,
             when_to_buy_message=when_to_buy_message,
             demand_points=demand_points,

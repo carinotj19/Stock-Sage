@@ -164,9 +164,9 @@ const lowStock: LowStockRow[] = [
 ];
 
 const stockouts: StockoutRow[] = [
-  { product_id: 2, sku: "SSD-NVME-1TB", name: "NVMe Gen4 SSD 1TB", predicted_stockout_date: isoDate(4), suggested_qty: 16 },
-  { product_id: 3, sku: "RAM-DDR5-32", name: "DDR5 32GB 6000MHz Kit", predicted_stockout_date: isoDate(6), suggested_qty: 12 },
-  { product_id: 6, sku: "PSU-850-GOLD", name: "850W 80+ Gold Modular PSU", predicted_stockout_date: isoDate(3), suggested_qty: 10 }
+  { product_id: 2, sku: "SSD-NVME-1TB", name: "NVMe Gen4 SSD 1TB", on_hand_qty: 4, predicted_stockout_date: isoDate(4), suggested_qty: 16 },
+  { product_id: 3, sku: "RAM-DDR5-32", name: "DDR5 32GB 6000MHz Kit", on_hand_qty: 3, predicted_stockout_date: isoDate(6), suggested_qty: 12 },
+  { product_id: 6, sku: "PSU-850-GOLD", name: "850W 80+ Gold Modular PSU", on_hand_qty: 2, predicted_stockout_date: isoDate(3), suggested_qty: 10 }
 ];
 
 const priceComparisons: PriceComparisonRow[] = [

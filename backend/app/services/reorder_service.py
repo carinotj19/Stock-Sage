@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from math import ceil, sqrt
@@ -69,7 +70,10 @@ class ReorderService:
             if suggested % multiple != 0:
                 suggested = ceil(suggested / multiple) * multiple
 
-        predicted_stockout_date = self._estimate_stockout_date(current_stock, forecast_frame)
+        predicted_stockout_date = self.estimate_stockout_date(
+            current_stock,
+            forecast_frame[["forecast_date", "predicted_units"]].itertuples(index=False, name=None),
+        )
 
         if confidence_score is None:
             final_confidence = 0.75
@@ -83,15 +87,12 @@ class ReorderService:
             confidence_score=final_confidence,
         )
 
-    def _estimate_stockout_date(self, current_stock: int, forecast_frame: pd.DataFrame) -> date | None:
-        if current_stock <= 0:
-            first_date = forecast_frame.iloc[0]["forecast_date"]
-            return first_date
-
+    @staticmethod
+    def estimate_stockout_date(current_stock: int, daily_demand: Iterable[tuple[date, float]]) -> date | None:
         cumulative_demand = 0.0
-        for _, row in forecast_frame.iterrows():
-            cumulative_demand += float(row["predicted_units"])
-            if cumulative_demand > current_stock:
-                return row["forecast_date"]
+        for forecast_date, predicted_units in daily_demand:
+            cumulative_demand += float(predicted_units)
+            if current_stock <= 0 or cumulative_demand > current_stock:
+                return forecast_date
 
         return None

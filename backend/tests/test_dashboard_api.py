@@ -34,6 +34,8 @@ def _build_test_session(engine):
 
 
 def test_dashboard_endpoints() -> None:
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
     engine = _build_test_engine()
     TestingSessionLocal = _build_test_session(engine)
     Base.metadata.drop_all(bind=engine)
@@ -117,12 +119,14 @@ def test_dashboard_endpoints() -> None:
             ReorderRecommendation(
                 run_id=run.id,
                 product_id=low_stock_product_id,
-                predicted_stockout_date=date(2026, 1, 15),
+                predicted_stockout_date=today - timedelta(days=1),
                 reorder_point=8,
                 suggested_qty=10,
                 confidence_score=0.75,
             )
         )
+        for forecast_date, units in ((today - timedelta(days=1), 100), (tomorrow, 6)):
+            db.add(SkuForecast(run_id=run.id, product_id=low_stock_product_id, forecast_date=forecast_date, predicted_units=units))
         db.add(
             CompetitorPriceSnapshot(
                 source_id=source.id,
@@ -161,6 +165,7 @@ def test_dashboard_endpoints() -> None:
     assert len(stockout_rows) == 1
     assert stockout_rows[0]["sku"] == "SKU-LOW-1"
     assert stockout_rows[0]["suggested_qty"] == 10
+    assert stockout_rows[0]["predicted_stockout_date"] == tomorrow.isoformat()
 
     source_quality_resp = client.get("/dashboard/scraper-source-quality?window_hours=24")
     assert source_quality_resp.status_code == 200
@@ -209,6 +214,16 @@ def test_dashboard_endpoints() -> None:
     assert item_forecast["confidence_pct"] == 75.0
     assert isinstance(item_forecast["demand_points"], list)
     assert "order 10 units now" in item_forecast["when_to_buy_message"].lower()
+
+    for qty_delta, on_hand, stockout_date in ((-4, 0, today.isoformat()), (10, 10, None)):
+        adjusted = client.post("/inventory/adjust", json={"product_id": low_stock_product_id, "qty_delta": qty_delta})
+        assert adjusted.status_code == 200
+        stockout, = client.get("/dashboard/stockout-dates").json()
+        assert stockout["on_hand_qty"] == on_hand
+        assert stockout["predicted_stockout_date"] == stockout_date
+        item_forecast = client.get(f"/dashboard/item-forecast/{low_stock_product_id}").json()
+        assert item_forecast["in_stock"] == on_hand
+        assert item_forecast["predicted_stockout_date"] == stockout_date
 
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=engine)

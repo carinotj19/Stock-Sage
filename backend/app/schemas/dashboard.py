@@ -44,6 +44,7 @@ class StockoutPredictionRow(BaseModel):
     product_id: int
     sku: str
     name: str
+    on_hand_qty: int
     predicted_stockout_date: date | None
     suggested_qty: int
 

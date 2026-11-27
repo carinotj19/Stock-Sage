@@ -12,30 +12,32 @@ const FORECAST_HORIZON_DAYS = 30;
 
 export const StockoutCard = ({ rows, onSelectProduct }: Props) => {
   const [searchQuery, setSearchQuery] = useState("");
-  const today = new Date(new Date().toISOString().slice(0, 10));
+  const today = Date.parse(new Date().toISOString().slice(0, 10));
 
   const timelineRows = [...rows]
     .map((row) => {
-      const predictedDate = row.predicted_stockout_date ? new Date(`${row.predicted_stockout_date}T00:00:00`) : null;
-      const daysRemaining =
-        predictedDate === null ? null : Math.ceil((predictedDate.getTime() - today.getTime()) / 86400000);
+      const outOfStock = row.on_hand_qty <= 0;
+      const forecastDays = row.predicted_stockout_date
+        ? (Date.parse(row.predicted_stockout_date) - today) / 86400000
+        : null;
+      const daysRemaining = outOfStock ? 0 : forecastDays;
 
-      if (daysRemaining === null) {
+      if (daysRemaining === null || daysRemaining < 0) {
         return {
           ...row,
           daysRemaining: null,
           level: "healthy" as const,
-          countdown: "🟢 No stockout within forecast horizon",
+          countdown: "🟢 No stockout date available",
           healthPercent: 100
         };
       }
 
-      if (daysRemaining <= 0) {
+      if (daysRemaining === 0) {
         return {
           ...row,
           daysRemaining,
           level: "danger" as const,
-          countdown: "🔴 Stockout now",
+          countdown: outOfStock ? "🔴 Stockout now" : "🔴 Stockout expected today",
           healthPercent: 0
         };
       }
@@ -127,7 +129,7 @@ export const StockoutCard = ({ rows, onSelectProduct }: Props) => {
               </summary>
               <div className="stockout-body">
                 <p>
-                  Predicted date: <b>{row.predicted_stockout_date ?? "Not within horizon"}</b>
+                  Predicted date: <b>{row.daysRemaining === null ? "—" : row.predicted_stockout_date}</b>
                 </p>
                 <p>
                   Suggested reorder: <b>{row.suggested_qty} units</b>

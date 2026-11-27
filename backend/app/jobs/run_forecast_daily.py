@@ -40,6 +40,7 @@ COLD_START_ANALOG_BLEND = 0.55
 MAX_HISTORY_LAG_DAYS = 14
 MAX_DAYS_SINCE_LAST_SALE = 30
 HARD_GATE_REASONS = {"sparse_sales", "few_non_zero_days", "wmape_unavailable", "no_recent_sales_30d"}
+HARD_GATE_CONFIDENCE_CAP = 0.49
 BASELINE_FALLBACK_REASON = "baseline_not_beaten"
 CHAMPION_LOCK_FALLBACK_REASON = "baseline_champion_locked"
 WMAPE_FALLBACK_REASON = "wmape_high"
@@ -1064,7 +1065,7 @@ def run_daily_forecast(
             if action == "hard_gate":
                 predicted_stockout_date = None
                 suggested_qty = 0
-                confidence_score = min(confidence_score, 0.49)
+                confidence_score = min(confidence_score, HARD_GATE_CONFIDENCE_CAP)
                 gated_recommendations.append(f"{product.sku}:{gate_reason or 'hard_gate'}")
             elif action == "baseline_fallback":
                 baseline_frame = _baseline_forecast_frame(sales_history, forecast_frame)

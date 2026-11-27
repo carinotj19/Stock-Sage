@@ -564,7 +564,7 @@ describe("Dashboard rendering", () => {
     expect(await screen.findByText("New Toast CPU")).toBeInTheDocument();
   });
 
-  it("shows a toast notification after adjusting stock", async () => {
+  it("shows current stockouts and refreshes the timeline after adjusting stock", async () => {
     const product = {
       id: 1,
       sku: "CPU-ADJUST-1",
@@ -577,7 +577,7 @@ describe("Dashboard rendering", () => {
       reorder_multiple: 1,
       safety_stock: 5,
       active: true,
-      on_hand_qty: 10,
+      on_hand_qty: 0,
       created_at: "2026-04-09T00:00:00Z",
       updated_at: "2026-04-09T00:00:00Z"
     };
@@ -593,9 +593,25 @@ describe("Dashboard rendering", () => {
       }
 
       if (pathname === "/inventory/adjust" && init?.method === "POST") {
+        product.on_hand_qty += 5;
         return {
           ok: true,
           json: async () => ({ ok: true })
+        };
+      }
+
+      if (pathname === "/dashboard/low-stock" || pathname === "/dashboard/stockout-dates") {
+        return {
+          ok: true,
+          json: async () => [{
+            product_id: product.id,
+            sku: product.sku,
+            name: product.name,
+            on_hand_qty: product.on_hand_qty,
+            reorder_threshold: 6,
+            predicted_stockout_date: product.on_hand_qty === 0 ? null : toDateString(new Date(), 1),
+            suggested_qty: 5
+          }]
         };
       }
 
@@ -616,6 +632,10 @@ describe("Dashboard rendering", () => {
 
     render(<App />);
 
+    expect(await screen.findByText("1 out of stock now", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/🔴 Stockout now/)).toBeInTheDocument();
+    expect(screen.queryByText(/expected to stock out within 5 days/)).not.toBeInTheDocument();
+
     fireEvent.click(await screen.findByRole("button", { name: /inventory/i }));
     const adjustPanel = (await screen.findByRole("heading", { name: "Adjust Stock" })).closest("section") as HTMLElement;
     fireEvent.change(within(adjustPanel).getByLabelText("Stock Change"), { target: { value: "5" } });
@@ -630,6 +650,10 @@ describe("Dashboard rendering", () => {
     const stockToast = await screen.findByRole("status");
     expect(stockToast).toHaveTextContent("Stock adjusted.");
     expect(stockToast).toHaveTextContent("Inventory quantities have been updated.");
+    fireEvent.click(screen.getByRole("button", { name: /dashboard/i }));
+    expect(await screen.findByText(/1 expected to stock out within 5 days/)).toBeInTheDocument();
+    expect(screen.getByText(/Stockout in 1 day/)).toBeInTheDocument();
+    expect(screen.queryByText(/Stockout now/)).not.toBeInTheDocument();
   });
 
   it("shows sales in transaction history, filters by date, and refreshes after recording a sale", async () => {
