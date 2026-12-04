@@ -1039,7 +1039,7 @@ const App = () => {
 
       {activeTab === "dashboard" ? (
         <section className="dashboard-grid dashboard-grid--source-quality">
-          <SourceQualityPanel rows={sourceQualityRows} windowHours={24} />
+          <SourceQualityPanel rows={sourceQualityRows} />
         </section>
       ) : null}
 

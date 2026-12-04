@@ -86,9 +86,11 @@ describe("Dashboard rendering", () => {
     expect(await screen.findByText("Low Stock Alerts")).toBeInTheDocument();
     expect(await screen.findByText("Predicted Stockout Timeline")).toBeInTheDocument();
     expect(await screen.findByText("Price Comparison Results")).toBeInTheDocument();
-    const sourceQuality = screen.getByText("Scraper Source Quality (24h)").closest("section");
+    const sourceQuality = screen.getByRole("heading", { name: "Scraper Source Quality" }).closest("section");
     expect(sourceQuality).not.toBeNull();
-    expect(within(sourceQuality!).queryByRole("columnheader", { name: "Status" })).not.toBeInTheDocument();
+    expect(within(sourceQuality!).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Source", "Matched SKUs", "Snapshots", "Latest"
+    ]);
     expect(screen.queryByText("Sales Trend")).not.toBeInTheDocument();
   });
 
